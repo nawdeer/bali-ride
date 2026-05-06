@@ -1,20 +1,46 @@
 "use client";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, Suspense } from "react";
 import Navbar from "../../components/Navbar";
 import Footer from "../../components/Footer";
 import { supabase } from "../../lib/supabase";
 import { useRouter, useSearchParams } from "next/navigation";
 
+// ✅ Pisahkan logika useSearchParams ke komponen tersendiri
+function SearchParamsHandler({
+  onParamsChange,
+}: {
+  onParamsChange: (params: {
+    category?: string;
+    start?: string;
+    end?: string;
+    lokasi?: string;
+  }) => void;
+}) {
+  const searchParams = useSearchParams();
+
+  useEffect(() => {
+    const categoryParam = searchParams.get("category");
+    const startParam = searchParams.get("start");
+    const endParam = searchParams.get("end");
+    const lokasiParam = searchParams.get("lokasi");
+
+    onParamsChange({
+      category: categoryParam ?? undefined,
+      start: startParam ?? undefined,
+      end: endParam ?? undefined,
+      lokasi: lokasiParam ?? undefined,
+    });
+  }, [searchParams]);
+
+  return null; // Komponen ini tidak render apapun
+}
+
 export default function FleetPage() {
   const [activeFilter, setActiveFilter] = useState("All");
   const [fleet, setFleet] = useState<any[]>([]);
   const [isLoading, setIsLoading] = useState(true);
-
-  // State user dan profile (TAMBAHKAN INI)
   const [user, setUser] = useState<any>(null);
   const [userProfile, setUserProfile] = useState<any>(null);
-
-  // State untuk Modal Booking
   const [bookingModal, setBookingModal] = useState({
     isOpen: false,
     motor: null as any,
@@ -23,37 +49,24 @@ export default function FleetPage() {
     startDate: "",
     endDate: "",
     location: "",
-    helmetCount: 1, // Default 1 helm
-    raincoatCount: 0, // Default tanpa jas hujan
-    notes: "", // Catatan opsional
+    helmetCount: 1,
+    raincoatCount: 0,
+    notes: "",
   });
   const [isSubmitting, setIsSubmitting] = useState(false);
-
   const [availability, setAvailability] = useState({
     isChecking: false,
     isAvailable: true,
     remainingStock: 0,
     message: "",
   });
-
-  const router = useRouter();
-  const searchParams = useSearchParams();
-
-  // State BARU: Custom Pop-up (Toast)
   const [toast, setToast] = useState({
     show: false,
     message: "",
     type: "success",
   });
 
-  // Fungsi BARU: Memanggil custom pop-up selama 3 detik
-  const showToast = (message: string, type: "success" | "error") => {
-    setToast({ show: true, message, type });
-    setTimeout(
-      () => setToast({ show: false, message: "", type: "success" }),
-      3000,
-    );
-  };
+  const router = useRouter();
 
   const categories = [
     "All",
@@ -63,36 +76,45 @@ export default function FleetPage() {
     "Motor Trail",
   ];
 
-  // Efek: Membaca parameter URL dari AI Trip Planner DAN Booking Widget
-  useEffect(() => {
-    // 1. Tangkap parameter Kategori (dari AI Planner)
-    const categoryParam = searchParams.get("category");
-    if (categoryParam) {
-      if (categoryParam === "premium") setActiveFilter("Skuter Premium");
-      else if (categoryParam === "standard") setActiveFilter("Standard Matic");
-      else if (categoryParam === "budget") setActiveFilter("Budget Matic");
-      else if (categoryParam === "trail") setActiveFilter("Motor Trail");
+  // ✅ Handler yang dipanggil oleh SearchParamsHandler
+  const handleParamsChange = ({
+    category,
+    start,
+    end,
+    lokasi,
+  }: {
+    category?: string;
+    start?: string;
+    end?: string;
+    lokasi?: string;
+  }) => {
+    if (category) {
+      if (category === "premium") setActiveFilter("Skuter Premium");
+      else if (category === "standard") setActiveFilter("Standard Matic");
+      else if (category === "budget") setActiveFilter("Budget Matic");
+      else if (category === "trail") setActiveFilter("Motor Trail");
       else setActiveFilter("All");
     }
 
-    // 2. Tangkap parameter Booking (dari Booking Widget Quick Rent)
-    const startParam = searchParams.get("start");
-    const endParam = searchParams.get("end");
-    const lokasiParam = searchParams.get("lokasi");
-
-    // Jika ada parameter, otomatis isi form booking
-    if (startParam || endParam || lokasiParam) {
+    if (start || end || lokasi) {
       setBookingForm((prev) => ({
         ...prev,
-        startDate: startParam || prev.startDate,
-        endDate: endParam || prev.endDate,
-        location: lokasiParam || prev.location,
+        startDate: start || prev.startDate,
+        endDate: end || prev.endDate,
+        location: lokasi || prev.location,
       }));
     }
-  }, [searchParams]);
+  };
+
+  const showToast = (message: string, type: "success" | "error") => {
+    setToast({ show: true, message, type });
+    setTimeout(
+      () => setToast({ show: false, message: "", type: "success" }),
+      3000,
+    );
+  };
 
   useEffect(() => {
-    // Tarik data motor
     async function fetchVehicles() {
       setIsLoading(true);
       const { data, error } = await supabase.from("vehicles").select("*");
@@ -100,21 +122,17 @@ export default function FleetPage() {
       setIsLoading(false);
     }
 
-    // Cek status login dan tarik data profil pengguna
     async function checkUser() {
       const {
         data: { session },
       } = await supabase.auth.getSession();
       if (session?.user) {
         setUser(session.user);
-
-        // Ambil data profil untuk mengecek kelengkapan data & KYC
         const { data } = await supabase
           .from("users_profile")
           .select("full_name, phone_number, is_kyc_verified")
           .eq("id", session.user.id)
           .single();
-
         if (data) setUserProfile(data);
       } else {
         setUser(null);
@@ -125,13 +143,11 @@ export default function FleetPage() {
     checkUser();
   }, []);
 
-  // Efek BARU: Pengecekan Slot Real-time saat Tanggal Berubah
   useEffect(() => {
     async function checkAvailability() {
       const { startDate, endDate } = bookingForm;
       const motor = bookingModal.motor;
 
-      // Hanya cek jika tanggal lengkap dan motor sudah dipilih
       if (!startDate || !endDate || !motor) {
         setAvailability({
           isChecking: false,
@@ -144,7 +160,6 @@ export default function FleetPage() {
 
       setAvailability((prev) => ({ ...prev, isChecking: true }));
 
-      // LOGIKA IRISAN TANGGAL (OVERLAP)
       const { data: overlappingBookings, error } = await supabase
         .from("bookings")
         .select("id")
@@ -155,7 +170,6 @@ export default function FleetPage() {
         .gte("end_date", startDate);
 
       if (error) {
-        console.error("Gagal mengecek ketersediaan:", error.message);
         setAvailability({
           isChecking: false,
           isAvailable: false,
@@ -165,9 +179,8 @@ export default function FleetPage() {
         return;
       }
 
-      // Hitung sisa stok (Total Stok Motor - Jumlah Booking yang Bentrok)
       const bookedCount = overlappingBookings.length;
-      const stockLeft = (motor.total_stock || 1) - bookedCount; // Pastikan tabel 'vehicles' punya kolom 'total_stock'
+      const stockLeft = (motor.total_stock || 1) - bookedCount;
 
       if (stockLeft > 0) {
         setAvailability({
@@ -197,15 +210,12 @@ export default function FleetPage() {
       ? fleet
       : fleet.filter((motor) => motor.category === activeFilter);
 
-  // --- LOGIKA PEMESANAN ---
   const handleBookClick = (motor: any) => {
     if (!user) {
       showToast("Silakan Log in atau Sign up terlebih dahulu.", "error");
       setTimeout(() => router.push("/login"), 1500);
       return;
     }
-
-    // CEK 1: Apakah Nama dan Nomor WA sudah diisi?
     if (!userProfile?.full_name || !userProfile?.phone_number) {
       showToast(
         "Harap lengkapi Nama & Nomor WA di menu Profil sebelum memesan.",
@@ -214,8 +224,6 @@ export default function FleetPage() {
       setTimeout(() => router.push("/profile"), 2000);
       return;
     }
-
-    // CEK 2: Apakah status KYC sudah diverifikasi admin?
     if (!userProfile?.is_kyc_verified) {
       showToast(
         "Akses Ditolak! Identitas (KYC) Anda belum divalidasi. Silakan cek menu Profil.",
@@ -224,8 +232,6 @@ export default function FleetPage() {
       setTimeout(() => router.push("/profile"), 2500);
       return;
     }
-
-    // Jika semua aman, buka modal booking
     setBookingModal({ isOpen: true, motor });
   };
 
@@ -233,23 +239,21 @@ export default function FleetPage() {
     e.preventDefault();
     setIsSubmitting(true);
 
-    // Hitung durasi dan total harga
     const start = new Date(bookingForm.startDate);
     const end = new Date(bookingForm.endDate);
     const diffTime = Math.abs(end.getTime() - start.getTime());
-    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) || 1; // Minimal hitungan 1 hari
+    const diffDays = Math.ceil(diffTime / (1000 * 60 * 60 * 24)) || 1;
     const totalPrice = diffDays * bookingModal.motor.daily_rate;
 
-    // Kirim ke database
     const { error } = await supabase.from("bookings").insert({
       user_id: user.id,
       vehicle_id: bookingModal.motor.id,
       start_date: bookingForm.startDate,
       end_date: bookingForm.endDate,
       delivery_location: bookingForm.location,
-      helmet_count: bookingForm.helmetCount, // Kolom baru
-      raincoat_count: bookingForm.raincoatCount, // Kolom baru
-      notes: bookingForm.notes, // Kolom baru
+      helmet_count: bookingForm.helmetCount,
+      raincoat_count: bookingForm.raincoatCount,
+      notes: bookingForm.notes,
       total_price: totalPrice,
       tracking_status: "Menunggu Pembayaran",
     });
@@ -272,7 +276,7 @@ export default function FleetPage() {
         helmetCount: 1,
         raincoatCount: 0,
         notes: "",
-      }); // Reset form
+      });
     }
   };
 
@@ -280,6 +284,12 @@ export default function FleetPage() {
     <div className="min-h-screen bg-[#FAFAFA] dark:bg-[#0a0a0a] font-sans text-gray-800 dark:text-gray-200 pt-20 relative transition-colors duration-300">
       <Navbar />
 
+      {/* ✅ Bungkus SearchParamsHandler dengan Suspense */}
+      <Suspense fallback={null}>
+        <SearchParamsHandler onParamsChange={handleParamsChange} />
+      </Suspense>
+
+      {/* Sisa JSX tidak berubah sama sekali */}
       <div className="bg-white dark:bg-[#0a0a0a] border-b border-gray-200 dark:border-gray-800 pt-10 pb-8 px-4 transition-colors">
         <div className="max-w-6xl mx-auto text-center">
           <h1 className="text-3xl md:text-4xl font-bold text-gray-900 dark:text-white mb-4">
@@ -292,7 +302,6 @@ export default function FleetPage() {
       </div>
 
       <div className="max-w-6xl mx-auto px-4 py-8">
-        {/* Filter Buttons */}
         <div className="flex flex-wrap justify-center gap-3 mb-10">
           {categories.map((category) => (
             <button
@@ -330,7 +339,6 @@ export default function FleetPage() {
                     {motor.category}
                   </div>
                 </div>
-
                 <div className="p-6">
                   <div className="flex justify-between items-start mb-2">
                     <h3 className="text-lg font-bold text-gray-900 dark:text-white">
@@ -348,7 +356,6 @@ export default function FleetPage() {
                       </span>
                       <span className="text-sm text-gray-500"> / hari</span>
                     </div>
-                    {/* Tombol Book yang kini berfungsi */}
                     <button
                       onClick={() => handleBookClick(motor)}
                       className="bg-gray-900 dark:bg-[#D9534F] hover:bg-gray-800 dark:hover:bg-[#C9302C] text-white px-5 py-2 rounded-lg font-semibold transition"
@@ -363,7 +370,6 @@ export default function FleetPage() {
         )}
       </div>
 
-      {/* --- MODAL BOOKING POP-UP --- */}
       {bookingModal.isOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 backdrop-blur-sm px-4">
           <div className="bg-white dark:bg-[#121212] rounded-3xl p-8 w-full max-w-lg border dark:border-gray-800 shadow-2xl animate-in zoom-in-95 duration-200">
@@ -373,7 +379,6 @@ export default function FleetPage() {
             <p className="text-gray-500 text-sm mb-6">
               Lengkapi detail perjalanan Anda di bawah ini.
             </p>
-
             <form onSubmit={submitBooking} className="space-y-4">
               <div className="grid grid-cols-2 gap-4">
                 <div>
@@ -412,7 +417,6 @@ export default function FleetPage() {
                   />
                 </div>
               </div>
-
               <div>
                 <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
                   Lokasi Pengantaran (Hotel/Bandara)
@@ -428,8 +432,6 @@ export default function FleetPage() {
                   placeholder="Misal: Bandara Ngurah Rai, Terminal Kedatangan Internasional"
                 />
               </div>
-
-              {/* Pilihan Perlengkapan */}
               <div className="grid grid-cols-2 gap-4 mt-4">
                 <div>
                   <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
@@ -469,8 +471,6 @@ export default function FleetPage() {
                   </select>
                 </div>
               </div>
-
-              {/* Catatan Opsional */}
               <div className="mt-4">
                 <label className="block text-xs font-bold text-gray-700 uppercase mb-1">
                   Catatan Tambahan (Opsional)
@@ -485,8 +485,6 @@ export default function FleetPage() {
                   className="w-full bg-white dark:bg-[#1a1a1a] border border-gray-300 dark:border-gray-800 text-gray-900 dark:text-white px-3 py-2 rounded-xl focus:ring-[#D9534F] outline-none"
                 />
               </div>
-
-              {/* INFO KETERSEDIAAN BARU */}
               {bookingForm.startDate && bookingForm.endDate && (
                 <div
                   className={`mt-2 mb-4 p-3 rounded-xl text-xs font-bold flex items-center gap-2 transition-colors ${
@@ -509,7 +507,6 @@ export default function FleetPage() {
                     : availability.message}
                 </div>
               )}
-
               <div className="pt-4 flex space-x-3">
                 <button
                   type="button"
@@ -522,7 +519,6 @@ export default function FleetPage() {
                 </button>
                 <button
                   type="submit"
-                  // Logika Disabled Baru
                   disabled={
                     isSubmitting ||
                     availability.isChecking ||
@@ -540,7 +536,6 @@ export default function FleetPage() {
 
       <Footer />
 
-      {/* CUSTOM POP-UP (TOAST) */}
       {toast.show && (
         <div className="fixed bottom-10 left-1/2 transform -translate-x-1/2 z-[100] animate-in slide-in-from-bottom-10 fade-in duration-300">
           <div
